@@ -15,6 +15,7 @@
     button { background: #1f6feb; color: #fff; border: none; cursor: pointer; }
     button.sec { background: #e6e9ef; color: #111; }
     button.small { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
     .ball { font-size: 48px; font-weight: 800; text-align: center; margin: 8px 0 6px; }
     .history-wrap { background: #f3f5f8; border-radius: 12px; padding: 10px; margin-bottom: 12px; }
     .history-title { font-size: 13px; color: #555; margin-bottom: 6px; }
@@ -22,7 +23,7 @@
     .chip { flex: 0 0 auto; min-width: 34px; height: 34px; padding: 0 8px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; background: #e2e7ef; color: #111; }
     .chip.last { background: #1f6feb; color: #fff; }
     .card-block { border: 1px solid #e5e8ee; border-radius: 12px; padding: 10px; margin-bottom: 12px; background: #fcfcfd; }
-    .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 14px; font-weight: 700; color: #333; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 14px; font-weight: 700; color: #333; gap: 8px; }
     .grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; }
     .cell { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; border-radius: 8px; font-weight: 700; font-size: 15px; background: #eef1f5; user-select: none; }
     .cell.empty { background: transparent; }
@@ -89,6 +90,7 @@
 
   let roomCode = "";
   let drawnSet = new Set();
+  let roundStarted = false;
 
   function getPlayerName() {
     const clean = nameInput.value.trim();
@@ -187,8 +189,14 @@
 
       const refreshBtn = document.createElement("button");
       refreshBtn.className = "sec small";
-      refreshBtn.textContent = "Обновить";
+      refreshBtn.textContent = roundStarted ? "Игра идёт" : "Обновить";
+      refreshBtn.disabled = roundStarted;
       refreshBtn.onclick = () => {
+        if (roundStarted) return;
+        if (cardObj.marked.size > 0) {
+          const ok = confirm("На карточке уже есть отметки. Точно обновить её и сбросить прогресс?");
+          if (!ok) return;
+        }
         cards[idx] = makeCard();
         renderCards();
         syncProgress();
@@ -254,6 +262,7 @@
       const data = snap.val();
       if (!data) return;
       const drawn = data.drawn || [];
+      roundStarted = drawn.length > 0;
       drawnSet = new Set(drawn);
       const cur = drawn.length ? drawn[drawn.length - 1] : null;
       document.getElementById("currentBall").textContent = cur ?? "—";
@@ -318,6 +327,10 @@
 
   document.getElementById("resetBtn").onclick = async () => {
     if (!roomCode) return;
+    if (roundStarted) {
+      const ok = confirm("Начать новую партию и сбросить текущий мешок бочонков?");
+      if (!ok) return;
+    }
     const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
     claimedThisRound = false;
     cards = cards.map(() => makeCard());
