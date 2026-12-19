@@ -84,6 +84,44 @@
 
   let emojisCount = Number(localStorage.getItem("loto_emojis") || "0");
   let claimedThisRound = false;
+  let winSoundPlayedThisRound = false;
+  let audioCtx = null;
+
+  function playWinFanfare() {
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!audioCtx) audioCtx = new AudioContextClass();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+
+      const now = audioCtx.currentTime;
+      const notes = [
+        { freq: 523.25, start: 0.00, dur: 0.14 }, // C5
+        { freq: 659.25, start: 0.14, dur: 0.14 }, // E5
+        { freq: 783.99, start: 0.28, dur: 0.16 }, // G5
+        { freq: 1046.50, start: 0.45, dur: 0.42 } // C6
+      ];
+
+      notes.forEach(({ freq, start, dur }) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now + start);
+
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(0.22, now + start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.03);
+      });
+    } catch {
+      // Игнорируем ограничения автовоспроизведения, если звук заблокирован системой
+    }
+  }
 
   const nameInput = document.getElementById("nameInput");
   nameInput.value = localStorage.getItem("loto_name") || "";
@@ -263,6 +301,9 @@
       if (!data) return;
       const drawn = data.drawn || [];
       roundStarted = drawn.length > 0;
+      if (!roundStarted) {
+        winSoundPlayedThisRound = false;
+      }
       drawnSet = new Set(drawn);
       const cur = drawn.length ? drawn[drawn.length - 1] : null;
       document.getElementById("currentBall").textContent = cur ?? "—";
@@ -279,6 +320,10 @@
           ? `Победа! ${winnerName}, вы закрыли карточку первым!`
           : `Игра окончена: ${winnerName} закрыл(а) карточку первым.`;
         renderRewardBanner(winnerName, isMe);
+        if (!winSoundPlayedThisRound) {
+          winSoundPlayedThisRound = true;
+          playWinFanfare();
+        }
       } else {
         document.getElementById("status").textContent = `Комната ${code} • Выпало: ${drawn.length}/90`;
         renderRewardBanner("", false);
@@ -309,6 +354,7 @@
       await set(roomRef, { bag, drawn: [], players: {} });
     }
     claimedThisRound = false;
+    winSoundPlayedThisRound = false;
     cards = cards.map(() => makeCard());
     await syncProgress();
     subscribeRoom(code);
@@ -333,6 +379,7 @@
     }
     const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
     claimedThisRound = false;
+    winSoundPlayedThisRound = false;
     cards = cards.map(() => makeCard());
     await set(ref(db, `rooms/${roomCode}`), {
       bag,
