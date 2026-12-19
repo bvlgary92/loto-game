@@ -99,6 +99,19 @@
     button.sec { background: var(--sec-bg); color: var(--sec-text); }
     button.small { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
     button:disabled { opacity: .45; cursor: not-allowed; }
+    .session-bar {
+      display: none;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: var(--history-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      font-size: 14px;
+      font-weight: 600;
+    }
     .ball { font-size: 48px; font-weight: 800; text-align: center; margin: 8px 0 6px; }
     .history-wrap {
       background: var(--history-bg);
@@ -186,13 +199,23 @@
     <button id="themeBtn" class="sec small" type="button">Светлая тема</button>
   </div>
 
-  <div class="row">
-    <input id="nameInput" placeholder="Ваше имя (например Папа)" />
-    <input id="roomInput" placeholder="Код комнаты (например 777)" />
+  <div id="lobbySection">
+    <div class="row">
+      <input id="nameInput" placeholder="Ваше имя (например Папа)" />
+      <input id="roomInput" placeholder="Код комнаты (например 777)" />
+    </div>
+    <div class="row">
+      <button id="joinBtn" style="flex:1">Войти</button>
+      <button id="toggleCardsBtnLobby" class="sec">+ 2-я карточка</button>
+    </div>
   </div>
-  <div class="row">
-    <button id="joinBtn" style="flex:1">Войти</button>
-    <button id="toggleCardsBtn" class="sec">+ 2-я карточка</button>
+
+  <div class="session-bar" id="sessionBar">
+    <span id="sessionLabel">Игрок • Комната —</span>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button id="toggleCardsBtn" class="sec small" type="button">+ 2-я карточка</button>
+      <button id="leaveBtn" class="sec small" type="button">Выйти</button>
+    </div>
   </div>
 
   <div class="status" id="status">Введите имя и общий код комнаты, затем нажмите «Войти».</div>
@@ -215,7 +238,7 @@
 
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getDatabase, ref, set, get, update, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+  import { getDatabase, ref, set, get, update, onValue, off } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyD5q4KlBofuTXDUZ09A3QGGUsnfXY5PuKs",
@@ -295,6 +318,7 @@
   nameInput.value = localStorage.getItem("loto_name") || "";
 
   let roomCode = "";
+  let subscribedRef = null;
   let drawnSet = new Set();
   let roundStarted = false;
 
@@ -305,6 +329,16 @@
       return clean;
     }
     return "Игрок " + playerId.slice(-4);
+  }
+
+  function updateSessionUI() {
+    const inRoom = Boolean(roomCode);
+    document.getElementById("lobbySection").style.display = inRoom ? "none" : "block";
+    const bar = document.getElementById("sessionBar");
+    bar.style.display = inRoom ? "flex" : "none";
+    if (inRoom) {
+      document.getElementById("sessionLabel").textContent = `${getPlayerName()} • Комната ${roomCode}`;
+    }
   }
 
   function renderRewardBanner(winnerName, isMe) {
@@ -439,8 +473,9 @@
       container.appendChild(block);
     });
 
-    const btn = document.getElementById("toggleCardsBtn");
-    btn.textContent = cards.length === 1 ? "+ 2-я карточка" : "1 карточка";
+    const label = cards.length === 1 ? "+ 2-я карточка" : "1 карточка";
+    document.getElementById("toggleCardsBtn").textContent = label;
+    document.getElementById("toggleCardsBtnLobby").textContent = label;
   }
 
   async function syncProgress() {
@@ -463,8 +498,14 @@
   }
 
   function subscribeRoom(code) {
+    if (subscribedRef) {
+      off(subscribedRef);
+    }
     roomCode = code;
-    onValue(ref(db, `rooms/${code}`), (snap) => {
+    updateSessionUI();
+
+    subscribedRef = ref(db, `rooms/${code}`);
+    onValue(subscribedRef, (snap) => {
       const data = snap.val();
       if (!data) return;
       const drawn = data.drawn || [];
@@ -500,17 +541,23 @@
     });
   }
 
-  nameInput.addEventListener("change", () => {
-    localStorage.setItem("loto_name", nameInput.value.trim());
-    if (roomCode) syncProgress();
-  });
-
-  document.getElementById("toggleCardsBtn").onclick = () => {
+  function toggleCards() {
     if (cards.length === 1) cards.push(makeCard());
     else cards = [cards[0]];
     renderCards();
     syncProgress();
-  };
+  }
+
+  document.getElementById("toggleCardsBtn").onclick = toggleCards;
+  document.getElementById("toggleCardsBtnLobby").onclick = toggleCards;
+
+  nameInput.addEventListener("change", () => {
+    localStorage.setItem("loto_name", nameInput.value.trim());
+    if (roomCode) {
+      updateSessionUI();
+      syncProgress();
+    }
+  });
 
   document.getElementById("joinBtn").onclick = async () => {
     const code = document.getElementById("roomInput").value.trim().toUpperCase();
@@ -524,8 +571,26 @@
     claimedThisRound = false;
     winSoundPlayedThisRound = false;
     cards = cards.map(() => makeCard());
+    roomCode = code;
     await syncProgress();
     subscribeRoom(code);
+  };
+
+  document.getElementById("leaveBtn").onclick = () => {
+    if (subscribedRef) {
+      off(subscribedRef);
+      subscribedRef = null;
+    }
+    roomCode = "";
+    drawnSet.clear();
+    roundStarted = false;
+    document.getElementById("currentBall").textContent = "—";
+    document.getElementById("historyList").innerHTML = '<span style="color:var(--muted);font-size:13px;">Пока пусто</span>';
+    document.getElementById("playersList").textContent = "Игроки: пока никого нет";
+    document.getElementById("status").textContent = "Введите имя и общий код комнаты, затем нажмите «Войти».";
+    renderRewardBanner("", false);
+    updateSessionUI();
+    renderCards();
   };
 
   document.getElementById("drawBtn").onclick = async () => {
@@ -565,6 +630,7 @@
     renderCards();
   };
 
+  updateSessionUI();
   renderRewardBanner("", false);
   renderCards();
 </script>
