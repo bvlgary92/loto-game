@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Лото на двоих</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; background: #f6f7f9; color: #111; }
+    .box { max-width: 520px; margin: 0 auto; background: #fff; padding: 16px; border-radius: 14px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    input, button { font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid #ccc; }
+    input { flex: 1; min-width: 140px; }
+    button { background: #1f6feb; color: #fff; border: none; cursor: pointer; }
+    button.sec { background: #e6e9ef; color: #111; }
+    .ball { font-size: 48px; font-weight: 800; text-align: center; margin: 12px 0; }
+    .grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 12px 0; }
+    .cell { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; border-radius: 8px; font-weight: 700; font-size: 16px; background: #eef1f5; }
+    .cell.empty { background: transparent; }
+    .cell.marked { background: #16a34a; color: #fff; }
+    .status { font-size: 14px; color: #555; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+<div class="box">
+  <div class="row">
+    <input id="roomInput" placeholder="Код комнаты (например 777)" />
+    <button id="joinBtn">Войти</button>
+    <button id="newCardBtn" class="sec">Новая карточка</button>
+  </div>
+
+  <div class="status" id="status">Введите общий код комнаты и нажмите «Войти».</div>
+  <div class="ball" id="currentBall">—</div>
+
+  <div class="row">
+    <button id="drawBtn" style="flex:1">Вытянуть бочонок</button>
+    <button id="resetBtn" class="sec">Сброс</button>
+  </div>
+
+  <div class="grid" id="cardGrid"></div>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import { getDatabase, ref, set, get, update, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyD5q4KlBofuTXDUZ09A3QGGUsnfXY5PuKs",
+    authDomain: "loto-dom.firebaseapp.com",
+    databaseURL: "https://loto-dom-default-rtdb.firebaseio.com",
+    projectId: "loto-dom"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  const playerId = localStorage.getItem("loto_pid") || ("p_" + Math.random().toString(36).slice(2, 8));
+  localStorage.setItem("loto_pid", playerId);
+
+  let roomCode = "";
+  let drawnSet = new Set();
+  let card = makeCard();
+  let marked = new Set();
+
+  function makeCard() {
+    const cols = Array.from({ length: 9 }, (_, c) => {
+      const start = c === 0 ? 1 : c * 10;
+      const end = c === 8 ? 90 : c * 10 + 9;
+      const pool = [];
+      for (let n = start; n <= end; n++) pool.push(n);
+      pool.sort(() => Math.random() - 0.5);
+      return pool.slice(0, 3).sort((a, b) => a - b);
+    });
+
+    const grid = Array.from({ length: 3 }, () => Array(9).fill(null));
+    for (let r = 0; r < 3; r++) {
+      const chosen = [0,1,2,3,4,5,6,7,8].sort(() => Math.random() - 0.5).slice(0, 5);
+      for (const c of chosen) grid[r][c] = cols[c][r];
+    }
+    return grid;
+  }
+
+  function renderCard() {
+    const el = document.getElementById("cardGrid");
+    el.innerHTML = "";
+    const allNumbers = card.flat().filter((n) => n !== null);
+
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 9; c++) {
+        const val = card[r][c];
+        const div = document.createElement("div");
+        div.className = "cell";
+        if (val === null) {
+          div.classList.add("empty");
+        } else {
+          div.textContent = val;
+          if (marked.has(val)) {
+            div.classList.add("marked");
+          }
+          div.onclick = () => {
+            if (!drawnSet.has(val)) return;
+            if (marked.has(val)) marked.delete(val); else marked.add(val);
+            const won = allNumbers.every((n) => marked.has(n));
+            renderCard();
+            syncProgress(won);
+          };
+        }
+        el.appendChild(div);
+      }
+    }
+  }
+
+  async function syncProgress(won) {
+    if (!roomCode) return;
+    await update(ref(db, `rooms/${roomCode}/players/${playerId}`), {
+      markedCount: marked.size,
+      won: Boolean(won)
+    });
+  }
+
+  function subscribeRoom(code) {
+    roomCode = code;
+    onValue(ref(db, `rooms/${code}`), (snap) => {
+      const data = snap.val();
+      if (!data) return;
+      const drawn = data.drawn || [];
+      drawnSet = new Set(drawn);
+      const cur = drawn.length ? drawn[drawn.length - 1] : null;
+      document.getElementById("currentBall").textContent = cur ?? "—";
+
+      const players = data.players || {};
+      const winner = Object.entries(players).find(([, p]) => p.won);
+      if (winner) {
+        const isMe = winner[0] === playerId;
+        document.getElementById("status").textContent = isMe
+          ? "Победа! Вы закрыли карточку первым!"
+          : "Игра окончена: второй игрок закрыл карточку первым.";
+      } else {
+        document.getElementById("status").textContent = `Комната ${code} • Выпало: ${drawn.length}/90`;
+      }
+      renderCard();
+    });
+  }
+
+  document.getElementById("joinBtn").onclick = async () => {
+    const code = document.getElementById("roomInput").value.trim().toUpperCase();
+    if (!code) return;
+    const roomRef = ref(db, `rooms/${code}`);
+    const snap = await get(roomRef);
+    if (!snap.exists()) {
+      const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+      await set(roomRef, { bag, drawn: [], players: {} });
+    }
+    marked.clear();
+    await syncProgress(false);
+    subscribeRoom(code);
+  };
+
+  document.getElementById("newCardBtn").onclick = () => {
+    card = makeCard();
+    marked.clear();
+    syncProgress(false);
+    renderCard();
+  };
+
+  document.getElementById("drawBtn").onclick = async () => {
+    if (!roomCode) return;
+    const snap = await get(ref(db, `rooms/${roomCode}`));
+    const data = snap.val();
+    if (!data || !data.bag || data.bag.length === 0) return;
+    const bag = [...data.bag];
+    const next = bag.pop();
+    const drawn = [...(data.drawn || []), next];
+    await update(ref(db, `rooms/${roomCode}`), { bag, drawn });
+  };
+
+  document.getElementById("resetBtn").onclick = async () => {
+    if (!roomCode) return;
+    const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+    marked.clear();
+    await set(ref(db, `rooms/${roomCode}`), {
+      bag,
+      drawn: [],
+      players: { [playerId]: { markedCount: 0, won: false } }
+    });
+  };
+
+  renderCard();
+</script>
+</body>
+</html>
