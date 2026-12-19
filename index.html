@@ -27,18 +27,25 @@
     .cell { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; border-radius: 8px; font-weight: 700; font-size: 15px; background: #eef1f5; user-select: none; }
     .cell.empty { background: transparent; }
     .cell.marked { background: #16a34a; color: #fff; }
-    .status { font-size: 14px; color: #555; margin-bottom: 8px; }
+    .status { font-size: 14px; color: #555; margin-bottom: 6px; }
+    .players { font-size: 13px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+    .reward-banner { font-size: 14px; font-weight: 700; color: #92400e; background: #fef3c7; border: 1px solid #fde68a; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; display: none; }
   </style>
 </head>
 <body>
 <div class="box">
   <div class="row">
+    <input id="nameInput" placeholder="Ваше имя (например Папа)" />
     <input id="roomInput" placeholder="Код комнаты (например 777)" />
-    <button id="joinBtn">Войти</button>
+  </div>
+  <div class="row">
+    <button id="joinBtn" style="flex:1">Войти</button>
     <button id="toggleCardsBtn" class="sec">+ 2-я карточка</button>
   </div>
 
-  <div class="status" id="status">Введите общий код комнаты и нажмите «Войти».</div>
+  <div class="status" id="status">Введите имя и общий код комнаты, затем нажмите «Войти».</div>
+  <div class="players" id="playersList">Игроки: пока никого нет</div>
+  <div class="reward-banner" id="rewardBanner"></div>
   <div class="ball" id="currentBall">—</div>
 
   <div class="history-wrap">
@@ -68,11 +75,45 @@
   const app = initializeApp(firebaseConfig);
   const db = getDatabase(app);
 
+  const WIN_REWARD = 10;
+  const REWARD_EMOJIS = ["😄", "🎉", "🥳", "😎", "🤩", "🌟", "🏆", "🎈", "👏", "🔥"];
+
   const playerId = localStorage.getItem("loto_pid") || ("p_" + Math.random().toString(36).slice(2, 8));
   localStorage.setItem("loto_pid", playerId);
 
+  let emojisCount = Number(localStorage.getItem("loto_emojis") || "0");
+  let claimedThisRound = false;
+
+  const nameInput = document.getElementById("nameInput");
+  nameInput.value = localStorage.getItem("loto_name") || "";
+
   let roomCode = "";
   let drawnSet = new Set();
+
+  function getPlayerName() {
+    const clean = nameInput.value.trim();
+    if (clean) {
+      localStorage.setItem("loto_name", clean);
+      return clean;
+    }
+    return "Игрок " + playerId.slice(-4);
+  }
+
+  function renderRewardBanner(winnerName, isMe) {
+    const el = document.getElementById("rewardBanner");
+    const preview = Array.from({ length: Math.min(emojisCount, 10) }, (_, i) => REWARD_EMOJIS[i % REWARD_EMOJIS.length]).join("");
+    if (winnerName) {
+      el.style.display = "block";
+      el.textContent = isMe
+        ? `+${WIN_REWARD} смайликов за победу! Всего у вас: ${emojisCount} ${preview}`
+        : `Победил(а) ${winnerName} (+${WIN_REWARD} смайликов)! Ваши смайлики: ${emojisCount} ${preview}`;
+    } else if (emojisCount > 0) {
+      el.style.display = "block";
+      el.textContent = `Ваши смайлики: ${emojisCount} ${preview}`;
+    } else {
+      el.style.display = "none";
+    }
+  }
 
   function makeCard() {
     const cols = Array.from({ length: 9 }, (_, c) => {
@@ -108,6 +149,22 @@
       chip.textContent = num;
       el.appendChild(chip);
     });
+  }
+
+  function renderPlayers(players) {
+    const el = document.getElementById("playersList");
+    const entries = Object.entries(players || {});
+    if (!entries.length) {
+      el.textContent = "Игроки: пока никого нет";
+      return;
+    }
+    const parts = entries.map(([id, p]) => {
+      const label = p.name || ("Игрок " + id.slice(-4));
+      const em = p.emojis || 0;
+      const mark = p.won ? " 🏆" : "";
+      return `${label} (${p.markedCount || 0}, 😄${em})${mark}`;
+    });
+    el.textContent = "Игроки: " + parts.join(" • ");
   }
 
   function hasCardWon(cardObj) {
@@ -175,12 +232,20 @@
   async function syncProgress() {
     if (!roomCode) return;
     const won = cards.some(hasCardWon);
+    if (won && !claimedThisRound) {
+      claimedThisRound = true;
+      emojisCount += WIN_REWARD;
+      localStorage.setItem("loto_emojis", String(emojisCount));
+    }
     const totalMarked = cards.reduce((sum, c) => sum + c.marked.size, 0);
     await update(ref(db, `rooms/${roomCode}/players/${playerId}`), {
+      name: getPlayerName(),
       cardsCount: cards.length,
       markedCount: totalMarked,
+      emojis: emojisCount,
       won
     });
+    renderRewardBanner(won ? getPlayerName() : "", won);
   }
 
   function subscribeRoom(code) {
@@ -195,18 +260,28 @@
       renderHistory(drawn);
 
       const players = data.players || {};
+      renderPlayers(players);
+
       const winner = Object.entries(players).find(([, p]) => p.won);
       if (winner) {
+        const winnerName = winner[1].name || "Кто-то из игроков";
         const isMe = winner[0] === playerId;
         document.getElementById("status").textContent = isMe
-          ? "Победа! Вы закрыли карточку первым!"
-          : "Игра окончена: второй игрок закрыл карточку первым.";
+          ? `Победа! ${winnerName}, вы закрыли карточку первым!`
+          : `Игра окончена: ${winnerName} закрыл(а) карточку первым.`;
+        renderRewardBanner(winnerName, isMe);
       } else {
         document.getElementById("status").textContent = `Комната ${code} • Выпало: ${drawn.length}/90`;
+        renderRewardBanner("", false);
       }
       renderCards();
     });
   }
+
+  nameInput.addEventListener("change", () => {
+    localStorage.setItem("loto_name", nameInput.value.trim());
+    if (roomCode) syncProgress();
+  });
 
   document.getElementById("toggleCardsBtn").onclick = () => {
     if (cards.length === 1) cards.push(makeCard());
@@ -224,6 +299,7 @@
       const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
       await set(roomRef, { bag, drawn: [], players: {} });
     }
+    claimedThisRound = false;
     cards = cards.map(() => makeCard());
     await syncProgress();
     subscribeRoom(code);
@@ -243,15 +319,25 @@
   document.getElementById("resetBtn").onclick = async () => {
     if (!roomCode) return;
     const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+    claimedThisRound = false;
     cards = cards.map(() => makeCard());
     await set(ref(db, `rooms/${roomCode}`), {
       bag,
       drawn: [],
-      players: { [playerId]: { cardsCount: cards.length, markedCount: 0, won: false } }
+      players: {
+        [playerId]: {
+          name: getPlayerName(),
+          cardsCount: cards.length,
+          markedCount: 0,
+          emojis: emojisCount,
+          won: false
+        }
+      }
     });
     renderCards();
   };
 
+  renderRewardBanner("", false);
   renderCards();
 </script>
 </body>
