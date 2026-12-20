@@ -89,6 +89,22 @@
       color: var(--text);
     }
     input::placeholder { color: var(--muted); }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      font-size: 14px;
+      color: var(--text);
+      user-select: none;
+    }
+    .checkbox-row input[type="checkbox"] {
+      flex: 0 0 auto;
+      width: 18px;
+      height: 18px;
+      margin: 0;
+      accent-color: var(--accent);
+    }
     button {
       background: var(--accent);
       color: #fff;
@@ -99,6 +115,69 @@
     button.sec { background: var(--sec-bg); color: var(--sec-text); }
     button.small { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
     button:disabled { opacity: .45; cursor: not-allowed; }
+    .rooms-box {
+      background: var(--history-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      margin-top: 4px;
+    }
+    .rooms-title {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 8px;
+      font-weight: 600;
+    }
+    .rooms-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .room-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-surface);
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+    }
+    .room-item:hover {
+      border-color: var(--accent);
+    }
+    .room-code {
+      font-weight: 800;
+      font-size: 15px;
+      color: var(--text);
+    }
+    .room-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .room-badge {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .password-box {
+      display: none;
+      background: var(--history-bg);
+      border: 1px solid var(--accent);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .password-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
     .session-bar {
       display: none;
       justify-content: space-between;
@@ -170,7 +249,7 @@
     }
     .cell.empty { background: transparent; }
     .cell.marked { background: var(--marked-bg); color: #fff; }
-    .status { font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+    .status { font-size: 14px; color: var(--muted); margin-bottom: 8px; }
     .players {
       font-size: 13px;
       color: var(--text);
@@ -206,9 +285,34 @@
       <input id="roomInput" placeholder="Код комнаты (например 777)" />
     </div>
     <div class="row">
-      <button id="joinBtn" style="flex:1" type="button">Войти</button>
+      <input id="passwordInput" type="password" placeholder="Пароль для закрытой комнаты" />
     </div>
-    <div class="status" id="lobbyStatus">Введите имя и общий код комнаты, затем нажмите «Войти».</div>
+    <label class="checkbox-row">
+      <input id="publicCheck" type="checkbox" checked />
+      <span>Публичная комната (любой может зайти по нажатию)</span>
+    </label>
+    <div class="row">
+      <button id="createBtn" style="flex:1" type="button">Создать комнату</button>
+      <button id="joinBtn" class="sec" style="flex:1" type="button">Войти по коду</button>
+    </div>
+
+    <div class="password-box" id="passwordPromptBox">
+      <div class="password-title" id="passwordPromptTitle">Введите пароль для комнаты</div>
+      <div class="row" style="margin-bottom:0">
+        <input id="promptPasswordInput" type="password" placeholder="Пароль комнаты" />
+        <button id="confirmPasswordBtn" type="button">Войти</button>
+        <button id="cancelPasswordBtn" class="sec" type="button">Отмена</button>
+      </div>
+    </div>
+
+    <div class="status" id="lobbyStatus">Введите имя и создайте комнату или выберите активную комнату ниже.</div>
+
+    <div class="rooms-box">
+      <div class="rooms-title">Активные комнаты</div>
+      <div class="rooms-list" id="roomsList">
+        <span style="color:var(--muted);font-size:13px;">Загрузка списка комнат...</span>
+      </div>
+    </div>
   </div>
 
   <div class="session-bar" id="sessionBar">
@@ -241,7 +345,7 @@
 
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getDatabase, ref, set, get, update, onValue, off } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+  import { getDatabase, ref, set, get, update, remove, onValue, off } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyD5q4KlBofuTXDUZ09A3QGGUsnfXY5PuKs",
@@ -317,13 +421,54 @@
     }
   }
 
+  async function hashPassword(plain) {
+    const data = new TextEncoder().encode(plain);
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
   const nameInput = document.getElementById("nameInput");
+  const roomInput = document.getElementById("roomInput");
+  const passwordInput = document.getElementById("passwordInput");
+  const publicCheck = document.getElementById("publicCheck");
+  const passwordPromptBox = document.getElementById("passwordPromptBox");
+  const passwordPromptTitle = document.getElementById("passwordPromptTitle");
+  const promptPasswordInput = document.getElementById("promptPasswordInput");
+
   nameInput.value = localStorage.getItem("loto_name") || "";
 
   let roomCode = "";
+  let pendingRoomCode = "";
   let subscribedRef = null;
+  let roomsListRef = null;
   let drawnSet = new Set();
   let roundStarted = false;
+
+  function setLobbyStatus(msg) {
+    document.getElementById("lobbyStatus").textContent = msg;
+  }
+
+  function closePasswordPrompt() {
+    pendingRoomCode = "";
+    promptPasswordInput.value = "";
+    passwordPromptBox.style.display = "none";
+  }
+
+  function openPasswordPrompt(code) {
+    pendingRoomCode = code;
+    passwordPromptTitle.textContent = `Введите пароль для комнаты ${code}`;
+    promptPasswordInput.value = "";
+    passwordPromptBox.style.display = "block";
+    promptPasswordInput.focus();
+  }
+
+  publicCheck.addEventListener("change", () => {
+    passwordInput.disabled = publicCheck.checked;
+    if (publicCheck.checked) passwordInput.value = "";
+  });
+  passwordInput.disabled = publicCheck.checked;
 
   function getPlayerName() {
     const clean = nameInput.value.trim();
@@ -334,13 +479,79 @@
     return "Игрок " + playerId.slice(-4);
   }
 
+  function renderRoomsList(roomsObj) {
+    const listEl = document.getElementById("roomsList");
+    const entries = Object.entries(roomsObj || {});
+
+    if (!entries.length) {
+      listEl.innerHTML = '<span style="color:var(--muted);font-size:13px;">Пока нет активных комнат — создайте первую выше.</span>';
+      return;
+    }
+
+    listEl.innerHTML = "";
+    entries.forEach(([code, room]) => {
+      const playersObj = room?.players || {};
+      const playerNames = Object.values(playersObj)
+        .map((p) => p?.name)
+        .filter(Boolean);
+      const drawnCount = Array.isArray(room?.drawn) ? room.drawn.length : 0;
+      const isPublic = room?.isPublic !== false && !room?.passwordHash;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "room-item";
+
+      const left = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "room-code";
+      title.textContent = `Комната ${code}`;
+
+      const meta = document.createElement("div");
+      meta.className = "room-meta";
+      const playersText = playerNames.length ? playerNames.join(", ") : "игроков пока нет";
+      meta.textContent = `${isPublic ? "Публичная" : "По паролю"} • Игроки: ${playersText} • Бочонков: ${drawnCount}/90`;
+
+      left.appendChild(title);
+      left.appendChild(meta);
+
+      const badge = document.createElement("span");
+      badge.className = "room-badge";
+      badge.textContent = isPublic ? "Войти" : "Пароль";
+
+      btn.appendChild(left);
+      btn.appendChild(badge);
+      btn.onclick = () => enterRoom(code, { fromList: true });
+
+      listEl.appendChild(btn);
+    });
+  }
+
+  function subscribeRoomsList() {
+    if (roomsListRef || roomCode) return;
+    roomsListRef = ref(db, "rooms");
+    onValue(roomsListRef, (snap) => {
+      renderRoomsList(snap.val());
+    });
+  }
+
+  function unsubscribeRoomsList() {
+    if (roomsListRef) {
+      off(roomsListRef);
+      roomsListRef = null;
+    }
+  }
+
   function updateSessionUI() {
     const inRoom = Boolean(roomCode);
     document.getElementById("lobbySection").style.display = inRoom ? "none" : "block";
     document.getElementById("sessionBar").style.display = inRoom ? "flex" : "none";
     document.getElementById("gameSection").style.display = inRoom ? "block" : "none";
     if (inRoom) {
+      closePasswordPrompt();
+      unsubscribeRoomsList();
       document.getElementById("sessionLabel").textContent = `${getPlayerName()} • Комната ${roomCode}`;
+    } else {
+      subscribeRoomsList();
     }
   }
 
@@ -548,6 +759,108 @@
     });
   }
 
+  async function enterRoom(rawCode, { suppliedPassword = "", fromList = false } = {}) {
+    const code = rawCode.trim().toUpperCase();
+    if (!code) {
+      setLobbyStatus("Введите код комнаты.");
+      return;
+    }
+    if (!nameInput.value.trim()) {
+      nameInput.focus();
+      setLobbyStatus("Сначала введите ваше имя.");
+      return;
+    }
+
+    roomInput.value = code;
+    const roomRef = ref(db, `rooms/${code}`);
+    const snap = await get(roomRef);
+    if (!snap.exists()) {
+      setLobbyStatus(`Комната ${code} не найдена. Нажмите «Создать комнату», чтобы открыть её.`);
+      return;
+    }
+
+    const roomData = snap.val() || {};
+    const isPublic = roomData.isPublic !== false && !roomData.passwordHash;
+
+    if (!isPublic) {
+      const candidate = suppliedPassword || (fromList ? "" : passwordInput.value);
+      if (!candidate) {
+        openPasswordPrompt(code);
+        return;
+      }
+      const candidateHash = await hashPassword(candidate);
+      if (candidateHash !== roomData.passwordHash) {
+        setLobbyStatus(`Неверный пароль для комнаты ${code}.`);
+        openPasswordPrompt(code);
+        return;
+      }
+    }
+
+    claimedThisRound = false;
+    winSoundPlayedThisRound = false;
+    cards = cards.map(() => makeCard());
+    roomCode = code;
+    updateSessionUI();
+    await syncProgress();
+    subscribeRoom(code);
+  }
+
+  document.getElementById("createBtn").onclick = async () => {
+    const code = roomInput.value.trim().toUpperCase();
+    if (!code) {
+      setLobbyStatus("Введите код новой комнаты.");
+      return;
+    }
+    if (!nameInput.value.trim()) {
+      nameInput.focus();
+      setLobbyStatus("Сначала введите ваше имя.");
+      return;
+    }
+
+    const isPublic = publicCheck.checked;
+    const rawPassword = passwordInput.value.trim();
+    if (!isPublic && !rawPassword) {
+      setLobbyStatus("Для закрытой комнаты укажите пароль или отметьте «Публичная комната».");
+      return;
+    }
+
+    const roomRef = ref(db, `rooms/${code}`);
+    const snap = await get(roomRef);
+    if (snap.exists()) {
+      setLobbyStatus(`Комната ${code} уже существует. Используйте «Войти по коду» или выберите её в списке.`);
+      return;
+    }
+
+    const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+    const passwordHash = isPublic ? "" : await hashPassword(rawPassword);
+
+    await set(roomRef, {
+      bag,
+      drawn: [],
+      isPublic,
+      passwordHash,
+      createdBy: playerId,
+      players: {}
+    });
+
+    claimedThisRound = false;
+    winSoundPlayedThisRound = false;
+    cards = cards.map(() => makeCard());
+    roomCode = code;
+    updateSessionUI();
+    await syncProgress();
+    subscribeRoom(code);
+  };
+
+  document.getElementById("joinBtn").onclick = () => enterRoom(roomInput.value, { fromList: false });
+
+  document.getElementById("confirmPasswordBtn").onclick = () => {
+    if (!pendingRoomCode) return;
+    enterRoom(pendingRoomCode, { suppliedPassword: promptPasswordInput.value, fromList: false });
+  };
+
+  document.getElementById("cancelPasswordBtn").onclick = closePasswordPrompt;
+
   function toggleCards() {
     if (!roomCode) return;
     if (cards.length === 1) cards.push(makeCard());
@@ -566,25 +879,8 @@
     }
   });
 
-  document.getElementById("joinBtn").onclick = async () => {
-    const code = document.getElementById("roomInput").value.trim().toUpperCase();
-    if (!code) return;
-    const roomRef = ref(db, `rooms/${code}`);
-    const snap = await get(roomRef);
-    if (!snap.exists()) {
-      const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
-      await set(roomRef, { bag, drawn: [], players: {} });
-    }
-    claimedThisRound = false;
-    winSoundPlayedThisRound = false;
-    cards = cards.map(() => makeCard());
-    roomCode = code;
-    updateSessionUI();
-    await syncProgress();
-    subscribeRoom(code);
-  };
-
-  document.getElementById("leaveBtn").onclick = () => {
+  document.getElementById("leaveBtn").onclick = async () => {
+    const leavingCode = roomCode;
     if (subscribedRef) {
       off(subscribedRef);
       subscribedRef = null;
@@ -592,6 +888,13 @@
     roomCode = "";
     drawnSet.clear();
     roundStarted = false;
+    if (leavingCode) {
+      try {
+        await remove(ref(db, `rooms/${leavingCode}/players/${playerId}`));
+      } catch {
+        // Игнорируем ошибку при выходе
+      }
+    }
     document.getElementById("currentBall").textContent = "—";
     document.getElementById("historyList").innerHTML = '<span style="color:var(--muted);font-size:13px;">Пока пусто</span>';
     document.getElementById("playersList").textContent = "Игроки: пока никого нет";
@@ -618,6 +921,8 @@
       const ok = confirm("Начать новую партию и сбросить текущий мешок бочонков?");
       if (!ok) return;
     }
+    const existingSnap = await get(ref(db, `rooms/${roomCode}`));
+    const existingData = existingSnap.val() || {};
     const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
     claimedThisRound = false;
     winSoundPlayedThisRound = false;
@@ -625,6 +930,9 @@
     await set(ref(db, `rooms/${roomCode}`), {
       bag,
       drawn: [],
+      isPublic: existingData.isPublic !== false && !existingData.passwordHash,
+      passwordHash: existingData.passwordHash || "",
+      createdBy: existingData.createdBy || playerId,
       players: {
         [playerId]: {
           name: getPlayerName(),
