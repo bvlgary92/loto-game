@@ -345,7 +345,7 @@
 
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getDatabase, ref, set, get, update, remove, onValue, off } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+  import { getDatabase, ref, set, get, update, remove, onDisconnect, onValue, off } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyD5q4KlBofuTXDUZ09A3QGGUsnfXY5PuKs",
@@ -479,9 +479,24 @@
     return "Игрок " + playerId.slice(-4);
   }
 
+  async function cleanupRoomIfEmpty(code) {
+    if (!code) return;
+    try {
+      const snap = await get(ref(db, `rooms/${code}/players`));
+      if (!snap.exists()) {
+        await remove(ref(db, `rooms/${code}`));
+      }
+    } catch {
+      // Игнорируем ошибку очистки
+    }
+  }
+
   function renderRoomsList(roomsObj) {
     const listEl = document.getElementById("roomsList");
-    const entries = Object.entries(roomsObj || {});
+    const entries = Object.entries(roomsObj || {}).filter(([, room]) => {
+      const playersObj = room?.players || {};
+      return Object.keys(playersObj).length > 0;
+    });
 
     if (!entries.length) {
       listEl.innerHTML = '<span style="color:var(--muted);font-size:13px;">Пока нет активных комнат — создайте первую выше.</span>';
@@ -508,7 +523,7 @@
 
       const meta = document.createElement("div");
       meta.className = "room-meta";
-      const playersText = playerNames.length ? playerNames.join(", ") : "игроков пока нет";
+      const playersText = playerNames.join(", ");
       meta.textContent = `${isPublic ? "Публичная" : "По паролю"} • Игроки: ${playersText} • Бочонков: ${drawnCount}/90`;
 
       left.appendChild(title);
@@ -705,13 +720,19 @@
       localStorage.setItem("loto_emojis", String(emojisCount));
     }
     const totalMarked = cards.reduce((sum, c) => sum + c.marked.size, 0);
-    await update(ref(db, `rooms/${roomCode}/players/${playerId}`), {
+    const myPlayerRef = ref(db, `rooms/${roomCode}/players/${playerId}`);
+    await update(myPlayerRef, {
       name: getPlayerName(),
       cardsCount: cards.length,
       markedCount: totalMarked,
       emojis: emojisCount,
       won
     });
+    try {
+      onDisconnect(myPlayerRef).remove();
+    } catch {
+      // Игнорируем, если соединение уже закрыто
+    }
     renderRewardBanner(won ? getPlayerName() : "", won);
   }
 
@@ -889,11 +910,18 @@
     drawnSet.clear();
     roundStarted = false;
     if (leavingCode) {
+      const myPlayerRef = ref(db, `rooms/${leavingCode}/players/${playerId}`);
       try {
-        await remove(ref(db, `rooms/${leavingCode}/players/${playerId}`));
+        await onDisconnect(myPlayerRef).cancel();
+      } catch {
+        // Игнорируем ошибку отмены onDisconnect
+      }
+      try {
+        await remove(myPlayerRef);
       } catch {
         // Игнорируем ошибку при выходе
       }
+      await cleanupRoomIfEmpty(leavingCode);
     }
     document.getElementById("currentBall").textContent = "—";
     document.getElementById("historyList").innerHTML = '<span style="color:var(--muted);font-size:13px;">Пока пусто</span>';
