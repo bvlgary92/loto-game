@@ -321,7 +321,12 @@
       user-select: none;
     }
     .cell.empty { background: transparent; }
-    .cell.marked { background: var(--marked-bg); color: #fff; }
+    .cell.marked {
+      background: rgba(251, 113, 133, 0.18);
+      border: 1px solid rgba(251, 113, 133, 0.55);
+      font-size: 20px;
+      line-height: 1;
+    }
     .status { font-size: 14px; color: var(--muted); margin-bottom: 8px; }
     .players {
       font-size: 13px;
@@ -392,7 +397,8 @@
     <span id="sessionLabel">Игрок • Комната —</span>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
       <button id="shopBtn" class="sec small" type="button">Фоны</button>
-      <button id="toggleCardsBtn" class="sec small" type="button">+ 2-я карточка</button>
+      <button id="addCardBtn" class="sec small" type="button">+ Карточка</button>
+      <button id="removeCardBtn" class="sec small" type="button">− Карточка</button>
       <button id="leaveBtn" class="sec small" type="button">Выйти</button>
     </div>
   </div>
@@ -427,7 +433,7 @@
 
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getDatabase, ref, set, get, update, remove, onDisconnect, onValue, off } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+  import { getDatabase, ref, set, get, update, remove, runTransaction, onDisconnect, onValue, off } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyD5q4KlBofuTXDUZ09A3QGGUsnfXY5PuKs",
@@ -438,6 +444,9 @@
 
   const app = initializeApp(firebaseConfig);
   const db = getDatabase(app);
+
+  const MAX_CARDS = 5;
+  const ICE_CREAM_EMOJI = "🍨";
 
   const themeBtn = document.getElementById("themeBtn");
   const themeMeta = document.querySelector('meta[name="theme-color"]');
@@ -460,41 +469,11 @@
   const REWARD_EMOJIS = ["😄", "🎉", "🥳", "😎", "🤩", "🌟", "🏆", "🎈", "👏", "🔥"];
 
   const BACKGROUNDS = [
-    {
-      id: "default",
-      name: "По умолчанию",
-      price: 0,
-      css: "none",
-      preview: "linear-gradient(135deg, #1e293b, #0f172a)"
-    },
-    {
-      id: "stars",
-      name: "Звёздная ночь",
-      price: 5,
-      css: "radial-gradient(circle at 20% 25%, rgba(255,255,255,0.28) 1px, transparent 1px), radial-gradient(circle at 75% 65%, rgba(147,197,253,0.25) 1.5px, transparent 1.5px), linear-gradient(160deg, #090d1f 0%, #1e1b4b 55%, #0f172a 100%)",
-      preview: "linear-gradient(135deg, #090d1f, #312e81)"
-    },
-    {
-      id: "emerald",
-      name: "Изумрудный стол",
-      price: 10,
-      css: "radial-gradient(circle at 50% 0%, rgba(74,222,128,0.25), transparent 55%), linear-gradient(145deg, #064e3b 0%, #065f46 50%, #022c22 100%)",
-      preview: "linear-gradient(135deg, #059669, #022c22)"
-    },
-    {
-      id: "sunset",
-      name: "Закатный неон",
-      price: 15,
-      css: "radial-gradient(circle at 80% 15%, rgba(251,191,36,0.32), transparent 45%), linear-gradient(135deg, #7c2d12 0%, #9d174d 55%, #312e81 100%)",
-      preview: "linear-gradient(135deg, #f59e0b, #db2777, #312e81)"
-    },
-    {
-      id: "aurora",
-      name: "Северное сияние",
-      price: 20,
-      css: "radial-gradient(circle at 18% 20%, rgba(45,212,191,0.32), transparent 45%), radial-gradient(circle at 82% 35%, rgba(129,140,248,0.3), transparent 50%), linear-gradient(150deg, #042f2e 0%, #1e1b4b 60%, #0f172a 100%)",
-      preview: "linear-gradient(135deg, #14b8a6, #6366f1, #0f172a)"
-    }
+    { id: "default", name: "По умолчанию", price: 0, css: "none", preview: "linear-gradient(135deg, #1e293b, #0f172a)" },
+    { id: "stars", name: "Звёздная ночь", price: 5, css: "radial-gradient(circle at 20% 25%, rgba(255,255,255,0.28) 1px, transparent 1px), radial-gradient(circle at 75% 65%, rgba(147,197,253,0.25) 1.5px, transparent 1.5px), linear-gradient(160deg, #090d1f 0%, #1e1b4b 55%, #0f172a 100%)", preview: "linear-gradient(135deg, #090d1f, #312e81)" },
+    { id: "emerald", name: "Изумрудный стол", price: 10, css: "radial-gradient(circle at 50% 0%, rgba(74,222,128,0.25), transparent 55%), linear-gradient(145deg, #064e3b 0%, #065f46 50%, #022c22 100%)", preview: "linear-gradient(135deg, #059669, #022c22)" },
+    { id: "sunset", name: "Закатный неон", price: 15, css: "radial-gradient(circle at 80% 15%, rgba(251,191,36,0.32), transparent 45%), linear-gradient(135deg, #7c2d12 0%, #9d174d 55%, #312e81 100%)", preview: "linear-gradient(135deg, #f59e0b, #db2777, #312e81)" },
+    { id: "aurora", name: "Северное сияние", price: 20, css: "radial-gradient(circle at 18% 20%, rgba(45,212,191,0.32), transparent 45%), radial-gradient(circle at 82% 35%, rgba(129,140,248,0.3), transparent 50%), linear-gradient(150deg, #042f2e 0%, #1e1b4b 60%, #0f172a 100%)", preview: "linear-gradient(135deg, #14b8a6, #6366f1, #0f172a)" }
   ];
 
   const playerId = localStorage.getItem("loto_pid") || ("p_" + Math.random().toString(36).slice(2, 8));
@@ -509,6 +488,7 @@
   let claimedThisRound = false;
   let winSoundPlayedThisRound = false;
   let audioCtx = null;
+  let drawingBall = false;
 
   function saveWallet() {
     localStorage.setItem("loto_emojis", String(emojisCount));
@@ -649,6 +629,7 @@
   let roomsListRef = null;
   let drawnSet = new Set();
   let roundStarted = false;
+  let bagEmpty = false;
 
   document.getElementById("shopBtn").onclick = () => {
     const open = shopBox.style.display !== "block";
@@ -769,6 +750,14 @@
     }
   }
 
+  function updateCardButtons() {
+    const addBtn = document.getElementById("addCardBtn");
+    const remBtn = document.getElementById("removeCardBtn");
+    addBtn.textContent = `+ Карточка (${cards.length}/${MAX_CARDS})`;
+    addBtn.disabled = !roomCode || cards.length >= MAX_CARDS;
+    remBtn.disabled = !roomCode || cards.length <= 1;
+  }
+
   function updateSessionUI() {
     const inRoom = Boolean(roomCode);
     document.getElementById("lobbySection").style.display = inRoom ? "none" : "block";
@@ -776,6 +765,7 @@
     document.getElementById("gameSection").style.display = inRoom ? "block" : "none";
     if (!inRoom) shopBox.style.display = "none";
     applyGameBackground();
+    updateCardButtons();
     if (inRoom) {
       closePasswordPrompt();
       unsubscribeRoomsList();
@@ -905,8 +895,10 @@
           if (val === null) {
             div.classList.add("empty");
           } else {
-            div.textContent = val;
-            if (cardObj.marked.has(val)) div.classList.add("marked");
+            const isMarked = cardObj.marked.has(val);
+            div.textContent = isMarked ? ICE_CREAM_EMOJI : val;
+            div.title = isMarked ? `Закрыто: ${val} (нажмите, чтобы открыть)` : `Число ${val}`;
+            if (isMarked) div.classList.add("marked");
             div.onclick = () => {
               if (!drawnSet.has(val)) return;
               if (cardObj.marked.has(val)) cardObj.marked.delete(val);
@@ -923,7 +915,7 @@
       container.appendChild(block);
     });
 
-    document.getElementById("toggleCardsBtn").textContent = cards.length === 1 ? "+ 2-я карточка" : "1 карточка";
+    updateCardButtons();
   }
 
   async function syncProgress() {
@@ -963,11 +955,19 @@
     onValue(subscribedRef, (snap) => {
       const data = snap.val();
       if (!data) return;
-      const drawn = data.drawn || [];
+      const bag = Array.isArray(data.bag) ? data.bag : [];
+      const drawn = Array.isArray(data.drawn) ? data.drawn : [];
+
       roundStarted = drawn.length > 0;
+      bagEmpty = bag.length === 0;
+      document.getElementById("drawBtn").disabled = bagEmpty || drawingBall;
+
       if (!roundStarted) {
+        claimedThisRound = false;
         winSoundPlayedThisRound = false;
+        cards.forEach((c) => c.marked.clear());
       }
+
       drawnSet = new Set(drawn);
       const cur = drawn.length ? drawn[drawn.length - 1] : null;
       document.getElementById("currentBall").textContent = cur ?? "—";
@@ -988,6 +988,9 @@
           winSoundPlayedThisRound = true;
           playWinFanfare();
         }
+      } else if (bagEmpty && roundStarted) {
+        document.getElementById("status").textContent = `Комната ${code} • Все 90 бочонков вытянуты`;
+        renderRewardBanner("", false);
       } else {
         document.getElementById("status").textContent = `Комната ${code} • Выпало: ${drawn.length}/90`;
         renderRewardBanner("", false);
@@ -1098,15 +1101,24 @@
 
   document.getElementById("cancelPasswordBtn").onclick = closePasswordPrompt;
 
-  function toggleCards() {
-    if (!roomCode) return;
-    if (cards.length === 1) cards.push(makeCard());
-    else cards = [cards[0]];
+  document.getElementById("addCardBtn").onclick = () => {
+    if (!roomCode || cards.length >= MAX_CARDS) return;
+    cards.push(makeCard());
     renderCards();
     syncProgress();
-  }
+  };
 
-  document.getElementById("toggleCardsBtn").onclick = toggleCards;
+  document.getElementById("removeCardBtn").onclick = () => {
+    if (!roomCode || cards.length <= 1) return;
+    const last = cards[cards.length - 1];
+    if (last.marked.size > 0) {
+      const ok = confirm("На последней карточке уже есть отметки. Убрать её?");
+      if (!ok) return;
+    }
+    cards.pop();
+    renderCards();
+    syncProgress();
+  };
 
   nameInput.addEventListener("change", () => {
     localStorage.setItem("loto_name", nameInput.value.trim());
@@ -1125,6 +1137,7 @@
     roomCode = "";
     drawnSet.clear();
     roundStarted = false;
+    bagEmpty = false;
     if (leavingCode) {
       const myPlayerRef = ref(db, `rooms/${leavingCode}/players/${playerId}`);
       try {
@@ -1149,44 +1162,58 @@
   };
 
   document.getElementById("drawBtn").onclick = async () => {
-    if (!roomCode) return;
-    const snap = await get(ref(db, `rooms/${roomCode}`));
-    const data = snap.val();
-    if (!data || !data.bag || data.bag.length === 0) return;
-    const bag = [...data.bag];
-    const next = bag.pop();
-    const drawn = [...(data.drawn || []), next];
-    await update(ref(db, `rooms/${roomCode}`), { bag, drawn });
+    if (!roomCode || drawingBall || bagEmpty) return;
+    drawingBall = true;
+    const drawBtn = document.getElementById("drawBtn");
+    drawBtn.disabled = true;
+    try {
+      await runTransaction(ref(db, `rooms/${roomCode}`), (current) => {
+        if (!current || !Array.isArray(current.bag) || current.bag.length === 0) return current;
+        const bag = [...current.bag];
+        const next = bag.pop();
+        const drawn = [...(current.drawn || []), next];
+        return { ...current, bag, drawn };
+      });
+    } finally {
+      drawingBall = false;
+      drawBtn.disabled = bagEmpty;
+    }
   };
 
   document.getElementById("resetBtn").onclick = async () => {
     if (!roomCode) return;
     if (roundStarted) {
-      const ok = confirm("Начать новую партию и сбросить текущий мешок бочонков?");
+      const ok = confirm("Начать новую партию и сбросить текущий мешок бочонков для всех в комнате?");
       if (!ok) return;
     }
     const existingSnap = await get(ref(db, `rooms/${roomCode}`));
     const existingData = existingSnap.val() || {};
     const bag = Array.from({ length: 90 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+
     claimedThisRound = false;
     winSoundPlayedThisRound = false;
     cards = cards.map(() => makeCard());
-    await set(ref(db, `rooms/${roomCode}`), {
-      bag,
-      drawn: [],
-      isPublic: existingData.isPublic !== false && !existingData.passwordHash,
-      passwordHash: existingData.passwordHash || "",
-      createdBy: existingData.createdBy || playerId,
-      players: {
-        [playerId]: {
-          name: getPlayerName(),
-          cardsCount: cards.length,
-          markedCount: 0,
-          emojis: emojisCount,
-          won: false
-        }
-      }
+
+    const updates = {
+      [`rooms/${roomCode}/bag`]: bag,
+      [`rooms/${roomCode}/drawn`]: []
+    };
+
+    const existingPlayers = existingData.players || {};
+    Object.keys(existingPlayers).forEach((pid) => {
+      updates[`rooms/${roomCode}/players/${pid}/markedCount`] = 0;
+      updates[`rooms/${roomCode}/players/${pid}/won`] = false;
     });
+
+    updates[`rooms/${roomCode}/players/${playerId}`] = {
+      name: getPlayerName(),
+      cardsCount: cards.length,
+      markedCount: 0,
+      emojis: emojisCount,
+      won: false
+    };
+
+    await update(ref(db), updates);
     renderCards();
   };
 
