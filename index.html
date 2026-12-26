@@ -446,7 +446,7 @@
   const db = getDatabase(app);
 
   const MAX_CARDS = 5;
-  const ICE_CREAM_EMOJI = "🍨";
+  const ICE_CREAM_EMOJIS = ["🍨", "🍦", "🍧"];
 
   const themeBtn = document.getElementById("themeBtn");
   const themeMeta = document.querySelector('meta[name="theme-color"]');
@@ -568,14 +568,50 @@
     });
   }
 
+  function getAudioContext() {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
+    if (!audioCtx) audioCtx = new AudioContextClass();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  }
+
+  function playMarkSound(isMarking) {
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = "sine";
+      if (isMarking) {
+        osc.frequency.setValueAtTime(587.33, now);
+        osc.frequency.exponentialRampToValueAtTime(880, now + 0.09);
+      } else {
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(320, now + 0.08);
+      }
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.16, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } catch {
+      // Игнорируем ограничения автовоспроизведения
+    }
+  }
+
   function playWinFanfare() {
     try {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) return;
-      if (!audioCtx) audioCtx = new AudioContextClass();
-      if (audioCtx.state === "suspended") audioCtx.resume();
+      const ctx = getAudioContext();
+      if (!ctx) return;
 
-      const now = audioCtx.currentTime;
+      const now = ctx.currentTime;
       const notes = [
         { freq: 523.25, start: 0.00, dur: 0.14 },
         { freq: 659.25, start: 0.14, dur: 0.14 },
@@ -584,8 +620,8 @@
       ];
 
       notes.forEach(({ freq, start, dur }) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
         osc.type = "triangle";
         osc.frequency.setValueAtTime(freq, now + start);
 
@@ -594,7 +630,7 @@
         gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
 
         osc.connect(gain);
-        gain.connect(audioCtx.destination);
+        gain.connect(ctx.destination);
 
         osc.start(now + start);
         osc.stop(now + start + dur + 0.03);
@@ -810,7 +846,7 @@
       const chosen = [0,1,2,3,4,5,6,7,8].sort(() => Math.random() - 0.5).slice(0, 5);
       for (const c of chosen) grid[r][c] = cols[c][r];
     }
-    return { grid, marked: new Set() };
+    return { grid, marked: new Map() };
   }
 
   let cards = [makeCard()];
@@ -895,14 +931,21 @@
           if (val === null) {
             div.classList.add("empty");
           } else {
-            const isMarked = cardObj.marked.has(val);
-            div.textContent = isMarked ? ICE_CREAM_EMOJI : val;
+            const iceCream = cardObj.marked.get(val);
+            const isMarked = Boolean(iceCream);
+            div.textContent = isMarked ? iceCream : val;
             div.title = isMarked ? `Закрыто: ${val} (нажмите, чтобы открыть)` : `Число ${val}`;
             if (isMarked) div.classList.add("marked");
             div.onclick = () => {
               if (!drawnSet.has(val)) return;
-              if (cardObj.marked.has(val)) cardObj.marked.delete(val);
-              else cardObj.marked.add(val);
+              if (cardObj.marked.has(val)) {
+                cardObj.marked.delete(val);
+                playMarkSound(false);
+              } else {
+                const randomIceCream = ICE_CREAM_EMOJIS[Math.floor(Math.random() * ICE_CREAM_EMOJIS.length)];
+                cardObj.marked.set(val, randomIceCream);
+                playMarkSound(true);
+              }
               renderCards();
               syncProgress();
             };
